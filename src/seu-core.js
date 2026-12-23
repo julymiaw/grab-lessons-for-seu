@@ -1,5 +1,6 @@
 // Pure protocol/state logic. The userscript build embeds this factory unchanged.
 function createSeuCore() {
+  const timetable = typeof createTimetableCore === 'function' ? createTimetableCore() : require('./timetable-core.js');
   const codeOf = value => String(value ?? '');
   const terminal = state => ['success', 'failed', 'cancelled'].includes(state);
   const keyOf = course => `${course.courseBatch}:${course.classID}`;
@@ -29,10 +30,14 @@ function createSeuCore() {
         return {
           courseBatch: String(batch), classID: String(teacher.JXBID), courseType: type,
           secretVal: teacher.secretVal, courseName: course.KCM || teacher.KCM || code,
+          courseCode: String(course.KCH ?? teacher.KCH ?? ''), classSeq: String(teacher.KXH ?? ''),
           teacherName: teacher.SKJS || '', department: teacher.KKDW || course.KKDW || '',
           location: teacher.YPSJDD || '', selectedCount: teacher.YXRS ?? teacher.numberOfSelected ?? '',
           totalCapacity: teacher.KRL ?? teacher.classCapacity ?? '',
           courseNature: teacher.KCXZ || course.KCXZ || '', courseCategory: teacher.KCLB || course.KCLB || '',
+          credit: course.XF ?? teacher.XF ?? '', hours: course.XS ?? teacher.XS ?? course.hours ?? '',
+          campusName: teacher.XQ || course.XQ || '', sportName: teacher.sportName || course.sportName || '',
+          schedule: timetable.normalizeSchedule(teacher, course),
           status: 'ready', message: '',
         };
       }
@@ -208,7 +213,7 @@ function createSeuCore() {
     if (failed) throw failure;
   }
 
-  function serializable(enrollDict, settings) {
+  function serializable(enrollDict, settings, meta = {}) {
     const cleanSettings = JSON.parse(JSON.stringify(settings));
     delete cleanSettings.token;
     const cleanCourses = {};
@@ -216,13 +221,17 @@ function createSeuCore() {
       const clean = { ...course };
       delete clean.secretVal;
       delete clean.token;
+      if (clean.schedule !== undefined) clean.schedule = timetable.sanitizeSchedule(clean.schedule, clean);
       clean.status = pending(clean.status) ? 'unknown' : 'ready';
       clean.message = ''; // Do not persist server messages.
       cleanCourses[key] = clean;
     }
-    return { version: 350, enrollDict: cleanCourses, settings: cleanSettings };
+    const out = { version: 350, enrollDict: cleanCourses, settings: cleanSettings };
+    if (meta.currentBatch) out.currentBatch = String(meta.currentBatch);
+    if (meta.batchName) out.batchName = String(meta.batchName);
+    return out;
   }
 
-  return { codeOf, pending, keyOf, groupSize, intervalMs, parseCodes, findCourse, containsClass, Ledger, attempt, dispatch, delay, run, serializable };
+  return { timetable, codeOf, pending, keyOf, groupSize, intervalMs, parseCodes, findCourse, containsClass, Ledger, attempt, dispatch, delay, run, serializable };
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = createSeuCore();

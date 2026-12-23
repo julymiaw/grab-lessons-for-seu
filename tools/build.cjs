@@ -6,23 +6,32 @@ const read = name => fs.readFileSync(path.join(root, name), 'utf8').replace(/\r\
 // Retained UI is checked in directly; the original 3.4.1 file is no longer required.
 const ui = read('src/legacy-ui.js');
 
+const ttCore = read('src/timetable-core.js').split("if (typeof module !== 'undefined'")[0];
+const ttUi = read('src/timetable-ui.js');
 const core = read('src/seu-core.js').split("if (typeof module !== 'undefined'")[0];
 const runtime = read('src/compat-runtime.js');
 let output = `// ==UserScript==
 // @name        东南大学选课助手
 // @namespace   http://tampermonkey.net/
 // @version     ${release}
-// @description 批量添加课程，按间隔提交，跟踪队列最终结果
+// @description 批量添加课程，按间隔提交，跟踪队列最终结果，支持待选课表预览与官网课表联动
 // @author      ${author}
 // @license     MIT
 // @match       https://newxk.urp.seu.edu.cn/xsxk/elective/grablessons*
+// @match       https://newxk.urp.seu.edu.cn/xsxk/web/curriculum*
 // @run-at      document-idle
 // @grant       none
 // ==/UserScript==
 
 (async function () {
   'use strict';
+  ${ttCore}
   ${core}
+${ttUi}
+  if (location.pathname.includes('/xsxk/web/curriculum')) {
+    await runCurriculumPage(createTimetableCore());
+    return;
+  }
   const core = createSeuCore();
   const started = Date.now();
   while (!(window.grablessonsVue?.lcParam?.currentBatch?.code && window.axios && document.getElementById('xsxkapp'))) {

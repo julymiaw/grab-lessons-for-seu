@@ -114,6 +114,7 @@
           const { secretVal, token, ...course } = saved;
           course.courseBatch = String(course.courseBatch || '');
           if (!/^[A-Z0-9]+$/i.test(code) || !course.classID) continue;
+          course.schedule = core.timetable.sanitizeSchedule(course.schedule, course);
           course.status = core.pending(course.status) ? 'unknown' : 'ready';
           course.message = course.status === 'unknown' ? '上次提交结果待核实' : '需要重新获取当前会话课程信息';
           enrollDict[code] = course;
@@ -140,7 +141,12 @@
     },
     saveData() {
       normalizeSettings();
-      try { localStorage.setItem('july', JSON.stringify(core.serializable(enrollDict, settings))); }
+      try {
+        localStorage.setItem('july', JSON.stringify(core.serializable(enrollDict, settings, {
+          currentBatch: batchId(),
+          batchName: grablessonsVue.lcParam?.currentBatch?.name || '',
+        })));
+      }
       catch { tip({ type: 'warning', message: '本地设置未能保存，请勿在结果未明时刷新重试', duration: 3000 }); }
     },
     togglePanel() {
@@ -395,6 +401,31 @@
     node.addEventListener('click', event => { if (event.detail === 0) methods.togglePanel(); });
     app.appendChild(node);
   };
+
+  // Wire built-in timetable preview modal into the panel before mounting.
+  initTimetableUI({
+    core, app, Components, enrollDict, labels, batchId, selectedRows,
+    saveData: () => methods.saveData(),
+    tip,
+    isBusy: () => isRunning || searching || shouldStop,
+    getBatchName: () => grablessonsVue.lcParam?.currentBatch?.name || '',
+    removeCourse: key => {
+      const course = enrollDict[key];
+      if (!course) return;
+      if (core.pending(course.status)) {
+        if (!window.confirm('本课程的服务器处理结果尚未确认。删除只移除本地记录，不会取消服务器队列；重新添加后可能再次提交。请先核实官网结果，确认仍要删除本地记录吗？')) return;
+        ledger.records.delete(core.keyOf(course));
+      }
+      delete enrollDict[key];
+      methods.saveData();
+      tip({ type: 'success', message: `${course.teacherName} 的 ${course.courseName} 已删除`, duration: 1000 });
+      Components.reloadList();
+    },
+    openDetails: course => {
+      document.getElementById('seu-mask').style.display = 'block';
+      Components.createPopUp('详细信息', Components.showCourseDetails(course), null, 40, 52);
+    },
+  });
 
   Components.mount();
   methods.init().catch(error => tip({ type: 'warning', message: error.message || '助手初始化失败', duration: 5000 }));
