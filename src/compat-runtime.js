@@ -6,13 +6,13 @@
   const controllers = new Set();
   const labels = { ready: '', submitting: '提交中', queued: '排队中', unknown: '待核实', failed: '失败', cancelled: '已取消' };
   const ledger = new core.Ledger(record => {
-    const entry = Object.entries(enrollDict).find(([, course]) => core.keyOf(course) === core.keyOf(record.course));
+    const entry = [...enrollDict].find(([, course]) => core.keyOf(course) === core.keyOf(record.course));
     if (!entry) return;
     const [key, course] = entry;
     course.status = record.state;
     course.message = record.message;
     if (record.state === 'success') {
-      delete enrollDict[key];
+      enrollDict.delete(key);
       tip({ type: 'success', message: `${course.courseName}：已确认选课成功`, duration: 3000 });
     } else if (['failed', 'unknown'].includes(record.state)) {
       tip({ type: 'warning', message: `${course.courseName}：${record.message}`, duration: 4000 });
@@ -22,6 +22,7 @@
     methods.updateUIState();
   });
 
+  function courseListLocked() { return isRunning || searching || shouldStop; }
   function batchId() { return String(grablessonsVue.lcParam.currentBatch.code); }
   function availableTypes() {
     const allowed = ['TJKC', 'FANKC', 'FAWKC', 'TYKC', 'XGKC'];
@@ -109,14 +110,18 @@
       normalizeSettings();
       let restoreCodes = [];
       if (raw?.enrollDict && typeof raw.enrollDict === 'object') {
-        for (const [code, saved] of Object.entries(raw.enrollDict)) {
+        const savedOrder = Array.isArray(raw.courseOrder) ? raw.courseOrder : [];
+        const codes = new Set([...savedOrder, ...Object.keys(raw.enrollDict)]);
+        for (const code of codes) {
+          if (typeof code !== 'string' || !Object.hasOwn(raw.enrollDict, code)) continue;
+          const saved = raw.enrollDict[code];
           if (!saved || typeof saved !== 'object') continue;
           const { secretVal, token, ...course } = saved;
           course.courseBatch = String(course.courseBatch || '');
           if (!/^[A-Z0-9]+$/i.test(code) || !course.classID) continue;
           course.status = core.pending(course.status) ? 'unknown' : 'ready';
           course.message = course.status === 'unknown' ? '上次提交结果待核实' : '需要重新获取当前会话课程信息';
-          enrollDict[code] = course;
+          enrollDict.set(code, course);
           if (course.status === 'unknown') ledger.restore(course);
           if (course.courseBatch === batchId()) restoreCodes.push(code);
         }
@@ -160,7 +165,8 @@
       };
     },
     updateUIState() {
-      const busy = isRunning || searching || shouldStop;
+      const busy = courseListLocked();
+      Components.updateCourseDragState();
       for (const node of document.querySelectorAll('#input-box, #enroll-button, button.delete-button, button.add-course-button')) {
         node.disabled = busy;
         node.style.opacity = busy ? '0.5' : '1';
@@ -172,6 +178,20 @@
         stop.className = `el-button el-button--${isRunning ? 'danger' : 'info'} el-button--small is-round`;
         stop.textContent = shouldStop ? '正在停止' : isRunning ? '停止抢课' : '扩展设置';
       }
+    },
+    moveCourse(source, target, after) {
+      if (courseListLocked() || source === target) return;
+      const batch = batchId();
+      if (enrollDict.get(source)?.courseBatch !== batch || enrollDict.get(target)?.courseBatch !== batch) return;
+      const keys = [...enrollDict.keys()];
+      const from = keys.indexOf(source);
+      keys.splice(from, 1);
+      const to = keys.indexOf(target) + (after ? 1 : 0);
+      if (from === to) return;
+      keys.splice(to, 0, source);
+      enrollDict = new Map(keys.map(key => [key, enrollDict.get(key)]));
+      methods.saveData();
+      Components.reloadList();
     },
     async enter(event) {
       if (event.key !== 'Enter' || isRunning || searching) return;
@@ -218,13 +238,13 @@
       rows ||= grablessonsVue.courseList;
       const remaining = [];
       for (const code of core.parseCodes(value)) {
-        const old = enrollDict[code];
+        const old = enrollDict.get(code);
         if (old?.secretVal && old.courseBatch === batchId() && !restoring) continue;
         const found = availableTypes().includes(type) ? core.findCourse(code, rows, type, batchId()) : null;
         if (!found) { remaining.push(code); continue; }
         if (old && core.pending(old.status) && core.keyOf(old) === core.keyOf(found)) {
           Object.assign(old, found, { status: old.status, message: old.message });
-        } else enrollDict[code] = found;
+        } else enrollDict.set(code, found);
         if (showTip) tip({ type: 'success', message: `${found.courseName} 已添加到本地待选列表`, duration: 1500 });
       }
       methods.saveData();
@@ -248,12 +268,12 @@
       const results = new Set();
       methods.updateUIState();
       runPromise = (async () => {
-        const courses = Object.values(enrollDict).filter(c => c.courseBatch === originalBatch);
+        const courses = [...enrollDict.values()].filter(c => c.courseBatch === originalBatch);
         const selected = courses.some(c => core.pending(c.status)) ? await selectedRows() : [];
-        for (const [key, course] of Object.entries(enrollDict)) {
+        for (const [key, course] of enrollDict) {
           if (course.courseBatch !== originalBatch) continue;
           if (core.containsClass(selected, course.classID)) {
-            delete enrollDict[key];
+            enrollDict.delete(key);
             ledger.records.delete(core.keyOf(course));
           }
           else if (course.status === 'cancelled') course.status = 'ready';
@@ -267,7 +287,7 @@
             await Promise.race(results);
             return true;
           },
-          getCourses: () => Object.values(enrollDict).filter(c => c.courseBatch === originalBatch),
+          getCourses: () => [...enrollDict.values()].filter(c => c.courseBatch === originalBatch),
           send: async course => {
             if (signal.aborted) return;
             if (batchId() !== originalBatch) { runController.abort(); throw new Error('选课轮次已变化，请重新添加课程'); }
@@ -291,7 +311,7 @@
           },
         });
         await Promise.allSettled(results);
-        const unresolved = Object.values(enrollDict).filter(c => c.courseBatch === originalBatch && core.pending(c.status));
+        const unresolved = [...enrollDict.values()].filter(c => c.courseBatch === originalBatch && core.pending(c.status));
         if (unresolved.length) tip({ type: 'warning', message: `${unresolved.length} 门课程结果待核实，已保留并暂停重复提交`, duration: 5000 });
       })();
       try { await runPromise; }

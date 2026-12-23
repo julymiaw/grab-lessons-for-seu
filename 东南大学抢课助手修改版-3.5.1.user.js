@@ -225,8 +225,9 @@ function createSeuCore() {
   function serializable(enrollDict, settings) {
     const cleanSettings = JSON.parse(JSON.stringify(settings));
     delete cleanSettings.token;
+    const entries = enrollDict instanceof Map ? [...enrollDict.entries()] : Object.entries(enrollDict);
     const cleanCourses = {};
-    for (const [key, course] of Object.entries(enrollDict)) {
+    for (const [key, course] of entries) {
       const clean = { ...course };
       delete clean.secretVal;
       delete clean.token;
@@ -234,7 +235,7 @@ function createSeuCore() {
       clean.message = ''; // Do not persist server messages.
       cleanCourses[key] = clean;
     }
-    return { version: 350, enrollDict: cleanCourses, settings: cleanSettings };
+    return { version: 350, enrollDict: cleanCourses, courseOrder: entries.map(([key]) => key), settings: cleanSettings };
   }
 
   return { codeOf, pending, keyOf, groupSize, intervalMs, parseCodes, findCourse, containsClass, Ledger, attempt, dispatch, delay, run, serializable };
@@ -251,7 +252,7 @@ function createSeuCore() {
   const tip = options => grablessonsVue.$message(options);
   const version = [3,5,1];
   let isRunning = false, shouldStop = false;
-  let enrollDict = {};
+  let enrollDict = new Map();
   const defaultSettings = {
     savedCourseCodes: '',
     mode: {isAsync: false, isCyclic: true, isGrouped: false, groupSize: 3, cycleCount: -1, enableSearch: true},
@@ -463,17 +464,89 @@ function createSeuCore() {
       self.reloadList();
     };
 
+    let draggedRow = null;
+    let dropRow = null;
+
+    const clearDropMarker = () => {
+      if (dropRow) dropRow.style.boxShadow = '';
+      dropRow = null;
+    };
+
+    const clearCourseDrag = () => {
+      clearDropMarker();
+      if (draggedRow) draggedRow.style.opacity = '';
+      draggedRow = null;
+    };
+
+    const dropPosition = event => {
+      if (!draggedRow || courseListLocked()) return null;
+      const row = event.target.closest('tr[data-course-code]');
+      if (!row || row === draggedRow) return null;
+      const bounds = row.getBoundingClientRect();
+      return { row, after: event.clientY >= bounds.top + bounds.height / 2 };
+    };
+
+    const courseDragEvents = {
+      dragstart(event) {
+        const handle = event.target.closest('.seu-course-drag-handle');
+        if (!handle || !event.dataTransfer || courseListLocked()) {
+          event.preventDefault();
+          return;
+        }
+        clearCourseDrag();
+        draggedRow = handle.closest('tr');
+        draggedRow.style.opacity = '0.55';
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', draggedRow.dataset.courseCode);
+      },
+      dragover(event) {
+        clearDropMarker();
+        const position = dropPosition(event);
+        if (!position) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        dropRow = position.row;
+        dropRow.style.boxShadow = position.after ? 'inset 0 -2px #a8edff' : 'inset 0 2px #a8edff';
+      },
+      dragleave(event) {
+        if (!event.currentTarget.contains(event.relatedTarget)) clearDropMarker();
+      },
+      drop(event) {
+        const position = dropPosition(event);
+        if (!position) return;
+        event.preventDefault();
+        const source = draggedRow.dataset.courseCode;
+        clearCourseDrag();
+        methods.moveCourse(source, position.row.dataset.courseCode, position.after);
+      },
+      dragend: clearCourseDrag,
+    };
+
+    self.updateCourseDragState = () => {
+      const locked = courseListLocked();
+      if (locked) clearCourseDrag();
+      for (const handle of app.querySelectorAll('.seu-course-drag-handle')) {
+        handle.draggable = !locked;
+        handle.style.cursor = locked ? 'not-allowed' : 'grab';
+        handle.style.opacity = locked ? '0.4' : '1';
+        handle.title = locked ? '当前无法调整顺序' : '拖动调整提交顺序';
+      }
+    };
+
     // 生成抢课表格
     self.reloadList = () => {
-      let list_wrap = document.querySelector("#seu-panel #seu-list-wrap");
+      clearCourseDrag();
+      const list_wrap = document.querySelector("#seu-panel #seu-list-wrap");
+      const courses = [...enrollDict].filter(([, course]) => course.courseBatch === batchId());
       list_wrap.innerHTML = "";
-      if (JSON.stringify(enrollDict) === "{}") {
+      if (!courses.length) {
         list_wrap.innerHTML =
           "<h3 style='text-align: center;color:lightblue;margin-top: 50%'>还未选择课程</h3>";
       } else {
         list_wrap.appendChild(
           self.createNode({
             tagName: "table",
+            ev: courseDragEvents,
             obj: {
               width: "100%",
               border: "1",
@@ -492,116 +565,127 @@ function createSeuCore() {
                 `,
                 },
                 HTML: `
-                <th style="text-align:center;width: 55%">课程</th>
+                <th style="text-align:center;width: 10%">排序</th>
+                <th style="text-align:center;width: 45%">课程</th>
                 <th style="text-align:center;width: 15%">教师</th>
                 <th style="text-align:center;width: 30%">操作</th>
               `,
               }),
-              ...Object.keys(enrollDict)
-                .filter(
-                  (key) =>
-                    enrollDict[key].courseBatch ===
-                    grablessonsVue.lcParam.currentBatch.code
-                )
-                .map((key) => {
-                  return self.createNode({
-                    tagName: "tr",
-                    obj: {
-                      style: `height: 30px`,
-                    },
-                    children: [
-                      self.createNode({
-                        tagName: "td",
-                        obj: {
-                          style: `text-align: center`,
-                        },
-                        text: methods.displayCourse(enrollDict[key]),
-                      }),
-                      self.createNode({
-                        tagName: "td",
-                        obj: {
-                          style: `text-align: center`,
-                        },
-                        text: enrollDict[key].teacherName,
-                      }),
-                      self.createNode({
-                        tagName: "td",
-                        obj: {
-                          style: `text-align: center`,
-                        },
-                        children: [
-                          self.createNode({
-                            tagName: "button",
-                            text: "删除",
-                            obj: {
-                              class: "delete-button",
-                              style: `
-                                color: red;
-                                background: transparent;
-                                border: 1px solid red;
-                                border-radius: 6px;
-                                text-align: center;
-                                cursor: pointer;
-                                text-decoration: none;
-                                margin-right: 2px
-                              `,
+              ...courses.map(([key, course]) => {
+                return self.createNode({
+                  tagName: "tr",
+                  obj: {
+                    style: `height: 30px`,
+                    "data-course-code": key,
+                  },
+                  children: [
+                    self.createNode({
+                      tagName: "td",
+                      obj: { style: "text-align: center" },
+                      children: [
+                        self.createNode({
+                          tagName: "span",
+                          text: "↕",
+                          obj: {
+                            class: "seu-course-drag-handle",
+                            style: "display: inline-block; padding: 4px 7px; font-size: 16px; user-select: none",
+                          },
+                        }),
+                      ],
+                    }),
+                    self.createNode({
+                      tagName: "td",
+                      obj: {
+                        style: `text-align: center`,
+                      },
+                      text: methods.displayCourse(course),
+                    }),
+                    self.createNode({
+                      tagName: "td",
+                      obj: {
+                        style: `text-align: center`,
+                      },
+                      text: course.teacherName,
+                    }),
+                    self.createNode({
+                      tagName: "td",
+                      obj: {
+                        style: `text-align: center`,
+                      },
+                      children: [
+                        self.createNode({
+                          tagName: "button",
+                          text: "删除",
+                          obj: {
+                            class: "delete-button",
+                            style: `
+                              color: red;
+                              background: transparent;
+                              border: 1px solid red;
+                              border-radius: 6px;
+                              text-align: center;
+                              cursor: pointer;
+                              text-decoration: none;
+                              margin-right: 2px
+                            `,
+                          },
+                          ev: {
+                            click: () => {
+                              if (courseListLocked() || !enrollDict.has(key)) return;
+                              if (core.pending(course.status)) {
+                                if (!window.confirm('本课程的服务器处理结果尚未确认。删除只移除本地记录，不会取消服务器队列；重新添加后可能再次提交。请先核实官网结果，确认仍要删除本地记录吗？')) return;
+                                ledger.records.delete(core.keyOf(course));
+                              }
+                              enrollDict.delete(key);
+                              methods.saveData();
+                              tip({
+                                type: "success",
+                                message: `${course.teacherName} 的 ${course.courseName} 已删除`,
+                                duration: 1000,
+                              });
+                              self.reloadList();
                             },
-                            ev: {
-                              click: () => {
-                                const course = enrollDict[key];
-                                if (core.pending(course.status)) {
-                                  if (!window.confirm('本课程的服务器处理结果尚未确认。删除只移除本地记录，不会取消服务器队列；重新添加后可能再次提交。请先核实官网结果，确认仍要删除本地记录吗？')) return;
-                                  ledger.records.delete(core.keyOf(course));
-                                }
-                                delete enrollDict[key];
-                                methods.saveData();
-                                tip({
-                                  type: "success",
-                                  message: `${course.teacherName} 的 ${course.courseName} 已删除`,
-                                  duration: 1000,
-                                });
-                                self.reloadList();
-                              },
+                          },
+                        }),
+                        self.createNode({
+                          tagName: "button",
+                          text: "更多",
+                          obj: {
+                            style: `
+                              color: orange;
+                              background: transparent;
+                              border: 1px solid orange;
+                              border-radius: 6px;
+                              text-align: center;
+                              cursor: pointer;
+                              text-decoration: none;
+                              margin-left: 2px
+                            `,
+                          },
+                          ev: {
+                            click: () => {
+                              document.getElementById("seu-mask").style.display =
+                                "block";
+                              self.createPopUp(
+                                "详细信息",
+                                self.showCourseDetails(course),
+                                null,
+                                40,
+                                50
+                              );
                             },
-                          }),
-                          self.createNode({
-                            tagName: "button",
-                            text: "更多",
-                            obj: {
-                              style: `
-                                color: orange;
-                                background: transparent;
-                                border: 1px solid orange;
-                                border-radius: 6px;
-                                text-align: center;
-                                cursor: pointer;
-                                text-decoration: none;
-                                margin-left: 2px
-                              `,
-                            },
-                            ev: {
-                              click: () => {
-                                document.getElementById("seu-mask").style.display =
-                                  "block";
-                                self.createPopUp(
-                                  "详细信息",
-                                  self.showCourseDetails(enrollDict[key]),
-                                  null,
-                                  40,
-                                  50
-                                );
-                              },
-                            },
-                          }),
-                        ],
-                      }),
-                    ],
-                  });
-                }),
+                          },
+                        }),
+                      ],
+                    }),
+                  ],
+                });
+              }),
             ],
           })
         );
       }
+      self.updateCourseDragState();
     };
 
     // 生成遮罩
@@ -1582,13 +1666,13 @@ function createSeuCore() {
   const controllers = new Set();
   const labels = { ready: '', submitting: '提交中', queued: '排队中', unknown: '待核实', failed: '失败', cancelled: '已取消' };
   const ledger = new core.Ledger(record => {
-    const entry = Object.entries(enrollDict).find(([, course]) => core.keyOf(course) === core.keyOf(record.course));
+    const entry = [...enrollDict].find(([, course]) => core.keyOf(course) === core.keyOf(record.course));
     if (!entry) return;
     const [key, course] = entry;
     course.status = record.state;
     course.message = record.message;
     if (record.state === 'success') {
-      delete enrollDict[key];
+      enrollDict.delete(key);
       tip({ type: 'success', message: `${course.courseName}：已确认选课成功`, duration: 3000 });
     } else if (['failed', 'unknown'].includes(record.state)) {
       tip({ type: 'warning', message: `${course.courseName}：${record.message}`, duration: 4000 });
@@ -1598,6 +1682,7 @@ function createSeuCore() {
     methods.updateUIState();
   });
 
+  function courseListLocked() { return isRunning || searching || shouldStop; }
   function batchId() { return String(grablessonsVue.lcParam.currentBatch.code); }
   function availableTypes() {
     const allowed = ['TJKC', 'FANKC', 'FAWKC', 'TYKC', 'XGKC'];
@@ -1685,14 +1770,18 @@ function createSeuCore() {
       normalizeSettings();
       let restoreCodes = [];
       if (raw?.enrollDict && typeof raw.enrollDict === 'object') {
-        for (const [code, saved] of Object.entries(raw.enrollDict)) {
+        const savedOrder = Array.isArray(raw.courseOrder) ? raw.courseOrder : [];
+        const codes = new Set([...savedOrder, ...Object.keys(raw.enrollDict)]);
+        for (const code of codes) {
+          if (typeof code !== 'string' || !Object.hasOwn(raw.enrollDict, code)) continue;
+          const saved = raw.enrollDict[code];
           if (!saved || typeof saved !== 'object') continue;
           const { secretVal, token, ...course } = saved;
           course.courseBatch = String(course.courseBatch || '');
           if (!/^[A-Z0-9]+$/i.test(code) || !course.classID) continue;
           course.status = core.pending(course.status) ? 'unknown' : 'ready';
           course.message = course.status === 'unknown' ? '上次提交结果待核实' : '需要重新获取当前会话课程信息';
-          enrollDict[code] = course;
+          enrollDict.set(code, course);
           if (course.status === 'unknown') ledger.restore(course);
           if (course.courseBatch === batchId()) restoreCodes.push(code);
         }
@@ -1736,7 +1825,8 @@ function createSeuCore() {
       };
     },
     updateUIState() {
-      const busy = isRunning || searching || shouldStop;
+      const busy = courseListLocked();
+      Components.updateCourseDragState();
       for (const node of document.querySelectorAll('#seu-input-box, #seu-enroll-button, button.delete-button, button.add-course-button')) {
         node.disabled = busy;
         node.style.opacity = busy ? '0.5' : '1';
@@ -1748,6 +1838,20 @@ function createSeuCore() {
         stop.className = `el-button el-button--${isRunning ? 'danger' : 'info'} el-button--small is-round`;
         stop.textContent = shouldStop ? '正在停止' : isRunning ? '停止抢课' : '扩展设置';
       }
+    },
+    moveCourse(source, target, after) {
+      if (courseListLocked() || source === target) return;
+      const batch = batchId();
+      if (enrollDict.get(source)?.courseBatch !== batch || enrollDict.get(target)?.courseBatch !== batch) return;
+      const keys = [...enrollDict.keys()];
+      const from = keys.indexOf(source);
+      keys.splice(from, 1);
+      const to = keys.indexOf(target) + (after ? 1 : 0);
+      if (from === to) return;
+      keys.splice(to, 0, source);
+      enrollDict = new Map(keys.map(key => [key, enrollDict.get(key)]));
+      methods.saveData();
+      Components.reloadList();
     },
     async enter(event) {
       if (event.key !== 'Enter' || isRunning || searching) return;
@@ -1794,13 +1898,13 @@ function createSeuCore() {
       rows ||= grablessonsVue.courseList;
       const remaining = [];
       for (const code of core.parseCodes(value)) {
-        const old = enrollDict[code];
+        const old = enrollDict.get(code);
         if (old?.secretVal && old.courseBatch === batchId() && !restoring) continue;
         const found = availableTypes().includes(type) ? core.findCourse(code, rows, type, batchId()) : null;
         if (!found) { remaining.push(code); continue; }
         if (old && core.pending(old.status) && core.keyOf(old) === core.keyOf(found)) {
           Object.assign(old, found, { status: old.status, message: old.message });
-        } else enrollDict[code] = found;
+        } else enrollDict.set(code, found);
         if (showTip) tip({ type: 'success', message: `${found.courseName} 已添加到本地待选列表`, duration: 1500 });
       }
       methods.saveData();
@@ -1824,12 +1928,12 @@ function createSeuCore() {
       const results = new Set();
       methods.updateUIState();
       runPromise = (async () => {
-        const courses = Object.values(enrollDict).filter(c => c.courseBatch === originalBatch);
+        const courses = [...enrollDict.values()].filter(c => c.courseBatch === originalBatch);
         const selected = courses.some(c => core.pending(c.status)) ? await selectedRows() : [];
-        for (const [key, course] of Object.entries(enrollDict)) {
+        for (const [key, course] of enrollDict) {
           if (course.courseBatch !== originalBatch) continue;
           if (core.containsClass(selected, course.classID)) {
-            delete enrollDict[key];
+            enrollDict.delete(key);
             ledger.records.delete(core.keyOf(course));
           }
           else if (course.status === 'cancelled') course.status = 'ready';
@@ -1843,7 +1947,7 @@ function createSeuCore() {
             await Promise.race(results);
             return true;
           },
-          getCourses: () => Object.values(enrollDict).filter(c => c.courseBatch === originalBatch),
+          getCourses: () => [...enrollDict.values()].filter(c => c.courseBatch === originalBatch),
           send: async course => {
             if (signal.aborted) return;
             if (batchId() !== originalBatch) { runController.abort(); throw new Error('选课轮次已变化，请重新添加课程'); }
@@ -1867,7 +1971,7 @@ function createSeuCore() {
           },
         });
         await Promise.allSettled(results);
-        const unresolved = Object.values(enrollDict).filter(c => c.courseBatch === originalBatch && core.pending(c.status));
+        const unresolved = [...enrollDict.values()].filter(c => c.courseBatch === originalBatch && core.pending(c.status));
         if (unresolved.length) tip({ type: 'warning', message: `${unresolved.length} 门课程结果待核实，已保留并暂停重复提交`, duration: 5000 });
       })();
       try { await runPromise; }

@@ -211,8 +211,9 @@ function createSeuCore() {
   function serializable(enrollDict, settings) {
     const cleanSettings = JSON.parse(JSON.stringify(settings));
     delete cleanSettings.token;
+    const entries = enrollDict instanceof Map ? [...enrollDict.entries()] : Object.entries(enrollDict);
     const cleanCourses = {};
-    for (const [key, course] of Object.entries(enrollDict)) {
+    for (const [key, course] of entries) {
       const clean = { ...course };
       delete clean.secretVal;
       delete clean.token;
@@ -220,7 +221,7 @@ function createSeuCore() {
       clean.message = ''; // Do not persist server messages.
       cleanCourses[key] = clean;
     }
-    return { version: 350, enrollDict: cleanCourses, settings: cleanSettings };
+    return { version: 350, enrollDict: cleanCourses, courseOrder: entries.map(([key]) => key), settings: cleanSettings };
   }
 
   return { codeOf, pending, keyOf, groupSize, intervalMs, parseCodes, findCourse, containsClass, Ledger, attempt, dispatch, delay, run, serializable };

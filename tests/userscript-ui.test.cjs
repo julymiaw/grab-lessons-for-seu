@@ -307,3 +307,45 @@ test('没有 WebSocket 时仍提交，并通过已选列表核验；不因课程
     assert.match(f.w.document.getElementById('seu-list-wrap').textContent,/还未选择课程/);
   } finally {f.dom.window.close();}
 });
+
+test('待选列表支持拖动排序，持久化并在提交时按调整后的顺序发送', async () => {
+  const f = await fixture('mobile', JSON.stringify({ settings: { mode: { isAsync: false, isCyclic: false, enableSearch: false }, interval: { sync: { single: 1 } }, announcement: { hasRead: true } } }));
+  let reloaded;
+  try {
+    f.w.grablessonsVue.courseList.push({ KCH: 'B09P0002', KCM: '第二门', tcList: [{ ...teacher, JXBID: 'fixture-class-b', KCM: '第二门' }] });
+    const input = f.w.document.getElementById('seu-input-box');
+    input.value = 'B09P000101 B09P000201';
+    input.dispatchEvent(new f.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(20);
+    const rows = () => [...f.w.document.querySelectorAll('#seu-list-wrap tr[data-course-code]')];
+    assert.deepEqual(rows().map(r => r.dataset.courseCode), ['B09P000101', 'B09P000201']);
+    const firstRow = rows()[0];
+    const secondHandle = rows()[1].querySelector('.seu-course-drag-handle');
+    firstRow.getBoundingClientRect = () => ({ top: 0, height: 30 });
+    const dt = { effectAllowed: '', dropEffect: '', setData() {} };
+    const drag = (target, type, extra = {}) => {
+      const ev = new f.w.Event(type, { bubbles: true, cancelable: true });
+      Object.assign(ev, { dataTransfer: dt, ...extra });
+      target.dispatchEvent(ev);
+    };
+    drag(secondHandle, 'dragstart');
+    drag(firstRow, 'dragover', { clientY: 5 });
+    drag(firstRow, 'drop', { clientY: 5 });
+    assert.deepEqual(rows().map(r => r.dataset.courseCode), ['B09P000201', 'B09P000101']);
+    const raw = f.w.localStorage.getItem('july');
+    assert.deepEqual(JSON.parse(raw).courseOrder, ['B09P000201', 'B09P000101']);
+
+    // Reload preserves order and submits in reordered sequence
+    reloaded = await fixture('mobile', raw);
+    reloaded.w.grablessonsVue.courseList.push({ KCH: 'B09P0002', KCM: '第二门', tcList: [{ ...teacher, JXBID: 'fixture-class-b', KCM: '第二门' }] });
+    const reloadedInput = reloaded.w.document.getElementById('seu-input-box');
+    reloadedInput.value = 'B09P000201 B09P000101';
+    reloadedInput.dispatchEvent(new reloaded.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(20);
+    assert.deepEqual([...reloaded.w.document.querySelectorAll('#seu-list-wrap tr[data-course-code]')].map(r => r.dataset.courseCode), ['B09P000201', 'B09P000101']);
+    reloaded.w.document.getElementById('seu-enroll-button').click();
+    await sleep(80);
+    const submitted = reloaded.calls.filter(c => c.path.endsWith('/clazz/add')).map(c => new URLSearchParams(c.body).get('clazzId'));
+    assert.deepEqual(submitted, ['fixture-class-b', 'fixture-class']);
+  } finally { reloaded?.dom.window.close(); f.dom.window.close(); }
+});
