@@ -116,67 +116,84 @@
                   overflow: auto;
                   margin: 10px;
                   border:1px solid white;
-                  height: 75%
+                  height: calc(100% - 235px);
                 `,
               },
             }),
             self.createNode({
-              tagName: "button",
+              tagName: "div",
               obj: {
-                id: "seu-enroll-button",
-                class: "el-button el-button--primary el-button--small is-round",
-                style: `
-                  margin: 20px;
-                  position: absolute;
-                  right:50%;
-                  bottom:5%
-                `,
+                id: "seu-panel-actions",
+                style: "position: absolute; left: 10px; right: 10px; bottom: 34px; display: flex; flex-direction: column; gap: 8px;",
               },
-              text: "一键抢课",
-              ev: {
-                click: async () => {
-                  if (shouldStop) {
-                    tip({
-                      type: "error",
-                      message: "请稍候，正在终止上一个抢课进程",
-                      duration: 1000,
-                    });
-                    return;
-                  }
-                  if (isRunning) {
-                    return;
-                  }
-                  isRunning = true;
-                  methods.updateUIState();
-                  methods.enroll();
-                },
-              },
-            }),
-            self.createNode({
-              tagName: "button",
-              obj: {
-                id: "seu-settings-stop-button",
-                class: `el-button el-button--${
-                  isRunning ? "danger" : "info"
-                } el-button--small is-round`,
-                style: `
-                  margin: 20px;
-                  position: absolute;
-                  right:20%;
-                  bottom:5%
-                `,
-              },
-              text: isRunning ? "停止抢课" : "更多设置",
-              ev: {
-                click: async () => {
-                  if (isRunning) {
-                    await methods.stopEnrolling();
-                  } else {
-                    document.getElementById("seu-mask").style.display = "block";
-                    self.updatePopup(settings.mode.enableSearch, settings);
-                  }
-                },
-              },
+              children: [
+                self.createNode({
+                  tagName: "div",
+                  obj: { style: "display: flex; justify-content: space-around; gap: 10px;" },
+                  children: [
+                    self.createNode({
+                      tagName: "button",
+                      obj: {
+                        id: "seu-enroll-button",
+                        type: "button",
+                        class: "el-button el-button--primary el-button--small is-round",
+                        style: "flex: 1; margin: 0;",
+                      },
+                      text: "一键抢课",
+                      ev: {
+                        click: async () => {
+                          if (shouldStop) {
+                            tip({ type: "error", message: "请稍候，正在终止上一个抢课进程", duration: 1000 });
+                            return;
+                          }
+                          if (isRunning) return;
+                          isRunning = true;
+                          methods.updateUIState();
+                          methods.enroll();
+                        },
+                      },
+                    }),
+                    self.createNode({
+                      tagName: "button",
+                      obj: {
+                        id: "seu-settings-stop-button",
+                        type: "button",
+                        class: `el-button el-button--${isRunning ? "danger" : "info"} el-button--small is-round`,
+                        style: "flex: 1; margin: 0;",
+                      },
+                      text: isRunning ? "停止抢课" : "扩展设置",
+                      ev: {
+                        click: async () => {
+                          if (isRunning) {
+                            await methods.stopEnrolling();
+                          } else {
+                            document.getElementById("seu-mask").style.display = "block";
+                            self.updatePopup(settings.mode.enableSearch, settings);
+                          }
+                        },
+                      },
+                    }),
+                  ],
+                }),
+                // Same width/height as the two action buttons above, centered underneath.
+                self.createNode({
+                  tagName: "div",
+                  obj: { style: "display: flex; justify-content: center;" },
+                  children: [
+                    self.createNode({
+                      tagName: "button",
+                      obj: {
+                        id: "seu-timetable-button",
+                        type: "button",
+                        class: "el-button el-button--success el-button--small is-round",
+                        style: "width: calc(50% - 5px); margin: 0;",
+                      },
+                      text: "预览课表",
+                      ev: { click: () => self.openTimetableModal?.() },
+                    }),
+                  ],
+                }),
+              ],
             }),
             self.createNode({
               tagName: "div",
@@ -337,6 +354,7 @@
           })
         );
       }
+      self.onListUpdated?.();
     };
 
     // 生成遮罩
@@ -1120,22 +1138,27 @@
                   }),
                 ],
               }),
-              // 选课人数
+              // 学分与选课人数
               self.createNode({
                 tagName: "tr",
-                obj: {
-                  style: `height: 30px`,
-                },
+                obj: { style: `height: 30px` },
                 children: [
+                  self.createNode({ tagName: "td", obj: { style: `text-align: center` }, text: "学分 / 选课人数" }),
+                  self.createNode({ tagName: "td", obj: { style: `text-align: center` }, text: `${course.credit || "-"} 学分 / ${course.selectedCount}/${course.totalCapacity}` }),
+                ],
+              }),
+              // 排课时间
+              self.createNode({
+                tagName: "tr",
+                obj: { style: `height: 30px` },
+                children: [
+                  self.createNode({ tagName: "td", obj: { style: `text-align: center` }, text: "排课时间" }),
                   self.createNode({
                     tagName: "td",
-                    obj: { style: `text-align: center` },
-                    text: "选课人数",
-                  }),
-                  self.createNode({
-                    tagName: "td",
-                    obj: { style: `text-align: center` },
-                    text: `${course.selectedCount}/${course.totalCapacity}`,
+                    obj: { style: `text-align: center; white-space: pre-line; padding: 4px;` },
+                    text: Array.isArray(course.schedule) && course.schedule.length
+                      ? course.schedule.map(s => `${s.SKZCMC || "未标周次"} ${core.timetable.dayName(s.SKXQ)} ${s.KSJC}-${s.JSJC}节 ${s.SKDD || ""}`.trim()).join("\n")
+                      : (course.location || "未安排时间"),
                   }),
                 ],
               }),
