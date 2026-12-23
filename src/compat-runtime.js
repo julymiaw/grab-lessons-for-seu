@@ -343,7 +343,7 @@
           if (!title.includes(course.KCH)) continue;
           for (const teacher of course.tcList || [course]) {
             const sequence = String(teacher.KXH || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            if (sequence && new RegExp(`\\[\\s*${sequence}\\s*\\]`).test(text)) matches.push(`${course.KCH}${teacher.KXH}`);
+            if (sequence && new RegExp(`\\[\\s*${sequence}\\s*(?:\\]|[-－][^\\]]*\\])`).test(text)) matches.push(`${course.KCH}${teacher.KXH}`);
           }
         }
         if (matches.length !== 1) continue;
