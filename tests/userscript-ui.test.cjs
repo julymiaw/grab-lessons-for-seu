@@ -307,3 +307,23 @@ test('没有 WebSocket 时仍提交，并通过已选列表核验；不因课程
     assert.match(f.w.document.getElementById('seu-list-wrap').textContent,/还未选择课程/);
   } finally {f.dom.window.close();}
 });
+
+test('体育课等方括号内含项目说明的序号也能正确匹配添加按钮', async () => {
+  const f = await fixture();
+  try {
+    f.w.grablessonsVue.menuData = { menuList: [{ teachingClassType: 'TYKC' }] };
+    f.w.grablessonsVue.teachingClassType = 'TYKC';
+    const span = f.w.document.querySelector('.one-row span');
+    span.firstChild.data = '[01-篮球]';
+    await sleep(140);
+    const btn = f.w.document.querySelector('.add-course-button');
+    assert.ok(btn);
+    assert.equal(btn.dataset.seuCourseCode, 'B09P000101');
+    span.firstChild.data = '[01－太极拳]';
+    await sleep(140);
+    assert.equal(f.w.document.querySelector('.add-course-button')?.dataset.seuCourseCode, 'B09P000101');
+    span.firstChild.data = '[010-篮球]';
+    await sleep(140);
+    assert.equal(f.w.document.querySelector('.add-course-button'), null);
+  } finally { f.dom.window.close(); }
+});
