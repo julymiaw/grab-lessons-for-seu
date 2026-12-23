@@ -198,17 +198,89 @@
       self.reloadList();
     };
 
+    let draggedRow = null;
+    let dropRow = null;
+
+    const clearDropMarker = () => {
+      if (dropRow) dropRow.style.boxShadow = '';
+      dropRow = null;
+    };
+
+    const clearCourseDrag = () => {
+      clearDropMarker();
+      if (draggedRow) draggedRow.style.opacity = '';
+      draggedRow = null;
+    };
+
+    const dropPosition = event => {
+      if (!draggedRow || courseListLocked()) return null;
+      const row = event.target.closest('tr[data-course-code]');
+      if (!row || row === draggedRow) return null;
+      const bounds = row.getBoundingClientRect();
+      return { row, after: event.clientY >= bounds.top + bounds.height / 2 };
+    };
+
+    const courseDragEvents = {
+      dragstart(event) {
+        const handle = event.target.closest('.seu-course-drag-handle');
+        if (!handle || !event.dataTransfer || courseListLocked()) {
+          event.preventDefault();
+          return;
+        }
+        clearCourseDrag();
+        draggedRow = handle.closest('tr');
+        draggedRow.style.opacity = '0.55';
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', draggedRow.dataset.courseCode);
+      },
+      dragover(event) {
+        clearDropMarker();
+        const position = dropPosition(event);
+        if (!position) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        dropRow = position.row;
+        dropRow.style.boxShadow = position.after ? 'inset 0 -2px #a8edff' : 'inset 0 2px #a8edff';
+      },
+      dragleave(event) {
+        if (!event.currentTarget.contains(event.relatedTarget)) clearDropMarker();
+      },
+      drop(event) {
+        const position = dropPosition(event);
+        if (!position) return;
+        event.preventDefault();
+        const source = draggedRow.dataset.courseCode;
+        clearCourseDrag();
+        methods.moveCourse(source, position.row.dataset.courseCode, position.after);
+      },
+      dragend: clearCourseDrag,
+    };
+
+    self.updateCourseDragState = () => {
+      const locked = courseListLocked();
+      if (locked) clearCourseDrag();
+      for (const handle of app.querySelectorAll('.seu-course-drag-handle')) {
+        handle.draggable = !locked;
+        handle.style.cursor = locked ? 'not-allowed' : 'grab';
+        handle.style.opacity = locked ? '0.4' : '1';
+        handle.title = locked ? '当前无法调整顺序' : '拖动调整提交顺序';
+      }
+    };
+
     // 生成抢课表格
     self.reloadList = () => {
-      let list_wrap = document.querySelector("#seu-panel #seu-list-wrap");
+      clearCourseDrag();
+      const list_wrap = document.querySelector("#seu-panel #seu-list-wrap");
+      const courses = [...enrollDict].filter(([, course]) => course.courseBatch === batchId());
       list_wrap.innerHTML = "";
-      if (JSON.stringify(enrollDict) === "{}") {
+      if (!courses.length) {
         list_wrap.innerHTML =
           "<h3 style='text-align: center;color:lightblue;margin-top: 50%'>还未选择课程</h3>";
       } else {
         list_wrap.appendChild(
           self.createNode({
             tagName: "table",
+            ev: courseDragEvents,
             obj: {
               width: "100%",
               border: "1",
@@ -227,116 +299,127 @@
                 `,
                 },
                 HTML: `
-                <th style="text-align:center;width: 55%">课程</th>
+                <th style="text-align:center;width: 10%">排序</th>
+                <th style="text-align:center;width: 45%">课程</th>
                 <th style="text-align:center;width: 15%">教师</th>
                 <th style="text-align:center;width: 30%">操作</th>
               `,
               }),
-              ...Object.keys(enrollDict)
-                .filter(
-                  (key) =>
-                    enrollDict[key].courseBatch ===
-                    grablessonsVue.lcParam.currentBatch.code
-                )
-                .map((key) => {
-                  return self.createNode({
-                    tagName: "tr",
-                    obj: {
-                      style: `height: 30px`,
-                    },
-                    children: [
-                      self.createNode({
-                        tagName: "td",
-                        obj: {
-                          style: `text-align: center`,
-                        },
-                        text: methods.displayCourse(enrollDict[key]),
-                      }),
-                      self.createNode({
-                        tagName: "td",
-                        obj: {
-                          style: `text-align: center`,
-                        },
-                        text: enrollDict[key].teacherName,
-                      }),
-                      self.createNode({
-                        tagName: "td",
-                        obj: {
-                          style: `text-align: center`,
-                        },
-                        children: [
-                          self.createNode({
-                            tagName: "button",
-                            text: "删除",
-                            obj: {
-                              class: "delete-button",
-                              style: `
-                                color: red;
-                                background: transparent;
-                                border: 1px solid red;
-                                border-radius: 6px;
-                                text-align: center;
-                                cursor: pointer;
-                                text-decoration: none;
-                                margin-right: 2px
-                              `,
+              ...courses.map(([key, course]) => {
+                return self.createNode({
+                  tagName: "tr",
+                  obj: {
+                    style: `height: 30px`,
+                    "data-course-code": key,
+                  },
+                  children: [
+                    self.createNode({
+                      tagName: "td",
+                      obj: { style: "text-align: center" },
+                      children: [
+                        self.createNode({
+                          tagName: "span",
+                          text: "↕",
+                          obj: {
+                            class: "seu-course-drag-handle",
+                            style: "display: inline-block; padding: 4px 7px; font-size: 16px; user-select: none",
+                          },
+                        }),
+                      ],
+                    }),
+                    self.createNode({
+                      tagName: "td",
+                      obj: {
+                        style: `text-align: center`,
+                      },
+                      text: methods.displayCourse(course),
+                    }),
+                    self.createNode({
+                      tagName: "td",
+                      obj: {
+                        style: `text-align: center`,
+                      },
+                      text: course.teacherName,
+                    }),
+                    self.createNode({
+                      tagName: "td",
+                      obj: {
+                        style: `text-align: center`,
+                      },
+                      children: [
+                        self.createNode({
+                          tagName: "button",
+                          text: "删除",
+                          obj: {
+                            class: "delete-button",
+                            style: `
+                              color: red;
+                              background: transparent;
+                              border: 1px solid red;
+                              border-radius: 6px;
+                              text-align: center;
+                              cursor: pointer;
+                              text-decoration: none;
+                              margin-right: 2px
+                            `,
+                          },
+                          ev: {
+                            click: () => {
+                              if (courseListLocked() || !enrollDict.has(key)) return;
+                              if (core.pending(course.status)) {
+                                if (!window.confirm('本课程的服务器处理结果尚未确认。删除只移除本地记录，不会取消服务器队列；重新添加后可能再次提交。请先核实官网结果，确认仍要删除本地记录吗？')) return;
+                                ledger.records.delete(core.keyOf(course));
+                              }
+                              enrollDict.delete(key);
+                              methods.saveData();
+                              tip({
+                                type: "success",
+                                message: `${course.teacherName} 的 ${course.courseName} 已删除`,
+                                duration: 1000,
+                              });
+                              self.reloadList();
                             },
-                            ev: {
-                              click: () => {
-                                const course = enrollDict[key];
-                                if (core.pending(course.status)) {
-                                  if (!window.confirm('本课程的服务器处理结果尚未确认。删除只移除本地记录，不会取消服务器队列；重新添加后可能再次提交。请先核实官网结果，确认仍要删除本地记录吗？')) return;
-                                  ledger.records.delete(core.keyOf(course));
-                                }
-                                delete enrollDict[key];
-                                methods.saveData();
-                                tip({
-                                  type: "success",
-                                  message: `${course.teacherName} 的 ${course.courseName} 已删除`,
-                                  duration: 1000,
-                                });
-                                self.reloadList();
-                              },
+                          },
+                        }),
+                        self.createNode({
+                          tagName: "button",
+                          text: "更多",
+                          obj: {
+                            style: `
+                              color: orange;
+                              background: transparent;
+                              border: 1px solid orange;
+                              border-radius: 6px;
+                              text-align: center;
+                              cursor: pointer;
+                              text-decoration: none;
+                              margin-left: 2px
+                            `,
+                          },
+                          ev: {
+                            click: () => {
+                              document.getElementById("seu-mask").style.display =
+                                "block";
+                              self.createPopUp(
+                                "详细信息",
+                                self.showCourseDetails(course),
+                                null,
+                                40,
+                                50
+                              );
                             },
-                          }),
-                          self.createNode({
-                            tagName: "button",
-                            text: "更多",
-                            obj: {
-                              style: `
-                                color: orange;
-                                background: transparent;
-                                border: 1px solid orange;
-                                border-radius: 6px;
-                                text-align: center;
-                                cursor: pointer;
-                                text-decoration: none;
-                                margin-left: 2px
-                              `,
-                            },
-                            ev: {
-                              click: () => {
-                                document.getElementById("seu-mask").style.display =
-                                  "block";
-                                self.createPopUp(
-                                  "详细信息",
-                                  self.showCourseDetails(enrollDict[key]),
-                                  null,
-                                  40,
-                                  50
-                                );
-                              },
-                            },
-                          }),
-                        ],
-                      }),
-                    ],
-                  });
-                }),
+                          },
+                        }),
+                      ],
+                    }),
+                  ],
+                });
+              }),
             ],
           })
         );
       }
+      self.updateCourseDragState();
     };
 
     // 生成遮罩

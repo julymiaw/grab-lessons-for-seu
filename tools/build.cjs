@@ -34,7 +34,7 @@ let output = `// ==UserScript==
   const tip = options => grablessonsVue.$message(options);
   const version = ${JSON.stringify(release.split('.').map(Number))};
   let isRunning = false, shouldStop = false;
-  let enrollDict = {};
+  let enrollDict = new Map();
   const defaultSettings = {
     savedCourseCodes: '',
     mode: {isAsync: false, isCyclic: true, isGrouped: false, groupSize: 3, cycleCount: -1, enableSearch: true},

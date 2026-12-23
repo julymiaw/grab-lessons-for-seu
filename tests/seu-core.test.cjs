@@ -132,6 +132,9 @@ test('持久化不含 token、secretVal、服务端消息，重载保留未知�
   const result = core.serializable({ CODE: { ...sample(), status: 'queued', message: 'PRIVATE_MSG' } }, { token: 'PRIVATE_TOKEN' });
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE|secretVal|token/);
   assert.equal(result.enrollDict.CODE.status, 'unknown');
+  assert.deepEqual(result.courseOrder, ['CODE']);
+  const ordered = core.serializable(new Map([['B', sample()], ['A', { ...sample(), classID: 'class-b' }]]), {});
+  assert.deepEqual(ordered.courseOrder, ['B', 'A']);
   const ledger = new core.Ledger();
   ledger.restore(result.enrollDict.CODE);
   assert.equal(ledger.start(result.enrollDict.CODE), null);
